@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcresult
+
+# XcodeGen 生成物（由 project.yml 生成，无需提交）
+NetSpeed/NetSpeed.xcodeproj/
+NetSpeed/Info.plist
+
+# 打包产物
+Payload/
+*.ipa
