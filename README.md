@@ -134,7 +134,8 @@ NetSpeed/                        ← 仓库根目录（把整个 NetSpeed 文件
     ├── PiPManager.swift         ← 画中画悬浮窗：控制器、逐帧渲染、音频会话、代理回调
     ├── SpeedHUDView.swift       ← App 内可拖动 HUD（SwiftUI）
     ├── FloatingWindowView.swift ← 「悬浮窗」设置页：预览、开关、滑块、显示项
-    └── ContentView.swift        ← TabView + 「实时网速」仪表盘（卡片、趋势图、HUD 拖拽）
+    ├── ContentView.swift        ← TabView + 「实时网速」仪表盘（卡片、趋势图、流量统计、HUD 拖拽）
+    └── Assets.xcassets/         ← 资源目录：AppIcon.appiconset（1024×1024 网速仪表盘图标，满版无透明）
 ```
 
 ---
@@ -145,7 +146,7 @@ NetSpeed/                        ← 仓库根目录（把整个 NetSpeed 文件
 
 1. 在 Mac App Store 安装 **Xcode 27**（自带 iOS 27 SDK，可直接真机调试 27.0.1 的 iPhone；Xcode 27 需要较新的 macOS，按 App Store 提示升级系统即可）。
 2. 建工程，二选一：
-   - **手动建工程（不用装任何工具）**：Xcode → File → New → Project → iOS → App，Product Name 填 `NetSpeed`，Interface 选 `SwiftUI`，Language 选 `Swift`，Storage 选 `None`。建好后删掉模板生成的 `ContentView.swift` 和 `NetSpeedApp.swift`，把本目录 `NetSpeed/` 下的 9 个 `.swift` 文件拖进工程（勾选 *Copy items if needed*，*Add to targets* 勾选 NetSpeed）；手动建工程时记得在 Info.plist 加 `UIBackgroundModes` → `audio`（画中画悬浮窗需要），用 XcodeGen 则 `project.yml` 已配好。
+   - **手动建工程（不用装任何工具）**：Xcode → File → New → Project → iOS → App，Product Name 填 `NetSpeed`，Interface 选 `SwiftUI`，Language 选 `Swift`，Storage 选 `None`。建好后删掉模板生成的 `ContentView.swift` 和 `NetSpeedApp.swift`，把本目录 `NetSpeed/` 下的 9 个 `.swift` 文件和 `Assets.xcassets` 文件夹一起拖进工程（勾选 *Copy items if needed*，*Add to targets* 勾选 NetSpeed；图标在 `Assets.xcassets/AppIcon.appiconset` 里，拖进去后桌面图标即生效）；手动建工程时记得在 Info.plist 加 `UIBackgroundModes` → `audio`（画中画悬浮窗需要），用 XcodeGen 则 `project.yml` 已配好。
    - **XcodeGen 一键生成**：`brew install xcodegen`，在 `NetSpeed/` 目录执行 `xcodegen generate`，然后 `open NetSpeed.xcodeproj`。
 3. **配置签名**：左侧选中工程 → TARGETS → NetSpeed → *Signing & Capabilities* → 勾选 *Automatically manage signing* → Team 选你的 Apple ID（Personal Team，免费即可）。如果提示 Bundle ID 被占用，把 `com.example.netspeed` 改成 `com.你的名字.netspeed`。
 4. **连真机**：iPhone 用数据线连 Mac（或同一 Wi-Fi 下无线调试），Xcode 顶部设备选择你的 iPhone，按 `⌘R` 运行。
