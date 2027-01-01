@@ -199,7 +199,7 @@ enum HUDRenderer {
         let smallFont = roundedFont(size: fontSize * 0.34, weight: .semibold)
 
         func speedLine(arrow: String, speed: Double, tint: UIColor) -> NSAttributedString {
-            let formatted = SpeedFormatter.format(speed)
+            let formatted = SpeedFormatter.format(speed, unit: settings.speedUnit)
             let line = NSMutableAttributedString()
             line.append(NSAttributedString(string: arrow + " ", attributes: [.font: arrowFont, .foregroundColor: tint]))
             line.append(NSAttributedString(string: formatted.value, attributes: [.font: valueFont, .foregroundColor: primary]))

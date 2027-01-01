@@ -73,7 +73,7 @@ struct SpeedHUDView: View {
     }
 
     private func speedLine(arrow: String, speed: Double, tint: Color, numberSize: CGFloat, palette: HUDPalette) -> some View {
-        let formatted = SpeedFormatter.format(speed)
+        let formatted = SpeedFormatter.format(speed, unit: settings.speedUnit)
         return HStack(alignment: .firstTextBaseline, spacing: numberSize * 0.08) {
             Text(arrow)
                 .font(.system(size: numberSize * 0.72, weight: .heavy, design: .rounded))

@@ -68,17 +68,25 @@ struct DashboardView: View {
                                 title: "下载",
                                 systemImage: "arrow.down.circle.fill",
                                 tint: .blue,
-                                speed: monitor.downloadSpeed
+                                speed: monitor.downloadSpeed,
+                                unit: settings.speedUnit
                             )
 
                             SpeedCard(
                                 title: "上传",
                                 systemImage: "arrow.up.circle.fill",
                                 tint: .purple,
-                                speed: monitor.uploadSpeed
+                                speed: monitor.uploadSpeed,
+                                unit: settings.speedUnit
                             )
 
                             HistoryCard(history: monitor.history)
+
+                            TrafficCard(
+                                today: monitor.todayTraffic,
+                                month: monitor.monthTraffic,
+                                onReset: { monitor.resetTraffic() }
+                            )
 
                             footnote
                         }
@@ -115,8 +123,8 @@ struct DashboardView: View {
     }
 
     private var hudAccessibilityValue: String {
-        let download = SpeedFormatter.format(monitor.downloadSpeed)
-        let upload = SpeedFormatter.format(monitor.uploadSpeed)
+        let download = SpeedFormatter.format(monitor.downloadSpeed, unit: settings.speedUnit)
+        let upload = SpeedFormatter.format(monitor.uploadSpeed, unit: settings.speedUnit)
         return "下载 \(download.value) \(download.unit)，上传 \(upload.value) \(upload.unit)"
     }
 
@@ -187,11 +195,12 @@ private struct SpeedCard: View {
     let systemImage: String
     let tint: Color
     let speed: Double
+    let unit: SpeedUnit
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let formatted = SpeedFormatter.format(speed)
+        let formatted = SpeedFormatter.format(speed, unit: unit)
 
         VStack(alignment: .leading, spacing: 8) {
             Label(title, systemImage: systemImage)
@@ -301,6 +310,89 @@ private struct HistoryCard: View {
                 .frame(width: 8, height: 8)
             Text(text)
         }
+    }
+}
+
+// MARK: - 流量统计
+
+private struct TrafficCard: View {
+    let today: TrafficUsage
+    let month: TrafficUsage
+    let onReset: () -> Void
+
+    @State private var showResetConfirm = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("流量统计")
+                    .font(.headline)
+                Spacer()
+                Button("清零") {
+                    showResetConfirm = true
+                }
+                .font(.footnote)
+                .frame(minHeight: 44)
+                .accessibilityLabel("清零流量统计")
+            }
+
+            row(title: "今日", usage: today)
+            Divider()
+            row(title: "本月", usage: month)
+
+            Text("只统计本 App 采样期间（App 在前台或悬浮窗开启时）的整机流量，Wi-Fi 与蜂窝分开累计，设备重启期间不计入。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .padding(20)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .confirmationDialog("清零流量统计？", isPresented: $showResetConfirm, titleVisibility: .visible) {
+            Button("清零今日与本月", role: .destructive) {
+                onReset()
+            }
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("会清空今日与本月累计的 Wi-Fi 和蜂窝流量，无法恢复。")
+        }
+    }
+
+    private func row(title: String, usage: TrafficUsage) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(width: 40, alignment: .leading)
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "wifi")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16)
+                    Text(Self.format(usage.wifiBytes))
+                        .font(.subheadline)
+                        .monospacedDigit()
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16)
+                    Text(Self.format(usage.cellularBytes))
+                        .font(.subheadline)
+                        .monospacedDigit()
+                }
+            }
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title)流量：Wi-Fi \(Self.format(usage.wifiBytes))，蜂窝 \(Self.format(usage.cellularBytes))")
+    }
+
+    private static func format(_ bytes: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .binary)
     }
 }
 

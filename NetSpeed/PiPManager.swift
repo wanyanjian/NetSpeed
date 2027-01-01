@@ -37,6 +37,11 @@ final class PiPManager: NSObject {
     private var settings: AppSettings?
     private var monitor: NetworkSpeedMonitor?
 
+    /// 静音音频保活播放器：让音频会话保持「正在播放」状态，降低 App 在后台被提前挂起的概率
+    private var keepAlivePlayer: AVAudioPlayer?
+    private var interruptionObserver: NSObjectProtocol?
+    private var mediaResetObserver: NSObjectProtocol?
+
     // MARK: - 开关
 
     func start(sourceView: UIView, settings: AppSettings, monitor: NetworkSpeedMonitor) {
@@ -103,6 +108,8 @@ final class PiPManager: NSObject {
     }
 
     private func cleanup() {
+        removeAudioObservers()
+        stopSilentAudioKeepAlive()
         controller?.delegate = nil
         controller = nil
         contentViewController = nil
@@ -118,16 +125,123 @@ final class PiPManager: NSObject {
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
-            // mixWithOthers：不打断用户正在听的音乐；不实际播放声音
+            // mixWithOthers：不打断用户正在听的音乐
             try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
             try session.setActive(true)
         } catch {
             onError?("音频会话配置失败：\(error.localizedDescription)")
         }
+
+        startSilentAudioKeepAlive()
+        observeAudioNotifications()
     }
 
     private func deactivateAudioSession() {
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+    }
+
+    /// 音频会话被来电 / 其他 App 打断后恢复（否则后台保活与画中画可能一起失效）
+    private func reactivateAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+        try? session.setActive(true)
+        if keepAlivePlayer?.isPlaying != true {
+            startSilentAudioKeepAlive()
+        }
+    }
+
+    private func observeAudioNotifications() {
+        let center = NotificationCenter.default
+        if interruptionObserver == nil {
+            interruptionObserver = center.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                guard let raw, AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.controller != nil else { return }
+                    self.reactivateAudioSession()
+                }
+            }
+        }
+        if mediaResetObserver == nil {
+            mediaResetObserver = center.addObserver(
+                forName: AVAudioSession.mediaServicesWereResetNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.controller != nil else { return }
+                    self.reactivateAudioSession()
+                }
+            }
+        }
+    }
+
+    private func removeAudioObservers() {
+        let center = NotificationCenter.default
+        if let interruptionObserver {
+            center.removeObserver(interruptionObserver)
+        }
+        interruptionObserver = nil
+        if let mediaResetObserver {
+            center.removeObserver(mediaResetObserver)
+        }
+        mediaResetObserver = nil
+    }
+
+    // MARK: - 静音音频保活
+
+    private func startSilentAudioKeepAlive() {
+        keepAlivePlayer?.stop()
+        keepAlivePlayer = nil
+        guard let player = try? AVAudioPlayer(data: Self.makeSilentWAV()) else { return }
+        player.numberOfLoops = -1
+        // 数据本身全是 0，音量只是象征性给一点，不会发出声音
+        player.volume = 0.01
+        player.prepareToPlay()
+        player.play()
+        keepAlivePlayer = player
+    }
+
+    private func stopSilentAudioKeepAlive() {
+        keepAlivePlayer?.stop()
+        keepAlivePlayer = nil
+    }
+
+    /// 在内存里拼一个 1 秒 8kHz 单声道 16bit 的全零 WAV，用作后台保活音源
+    private static func makeSilentWAV(seconds: Double = 1.0, sampleRate: Int = 8000) -> Data {
+        let frameCount = Int(Double(sampleRate) * seconds)
+        let dataSize = frameCount * 2
+
+        var data = Data(capacity: 44 + dataSize)
+        func appendASCII(_ text: String) {
+            data.append(contentsOf: Array(text.utf8))
+        }
+        func appendUInt32(_ value: UInt32) {
+            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+        }
+        func appendUInt16(_ value: UInt16) {
+            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+        }
+
+        appendASCII("RIFF")
+        appendUInt32(UInt32(36 + dataSize))
+        appendASCII("WAVE")
+        appendASCII("fmt ")
+        appendUInt32(16)
+        appendUInt16(1) // PCM
+        appendUInt16(1) // 单声道
+        appendUInt32(UInt32(sampleRate))
+        appendUInt32(UInt32(sampleRate * 2)) // 字节率
+        appendUInt16(2) // 块对齐
+        appendUInt16(16) // 位深
+        appendASCII("data")
+        appendUInt32(UInt32(dataSize))
+        data.append(Data(count: dataSize)) // 全 0 = 静音
+        return data
     }
 
     // MARK: - 逐帧渲染
@@ -191,14 +305,7 @@ extension PiPManager: AVPictureInPictureControllerDelegate {
         frameTask = nil
         possibleObservation?.invalidate()
         possibleObservation = nil
-        controller?.delegate = nil
-        controller = nil
-        contentViewController = nil
-        displayView = nil
-        settings = nil
-        monitor = nil
-        isActive = false
-        deactivateAudioSession()
+        cleanup()
     }
 
     func pictureInPictureController(

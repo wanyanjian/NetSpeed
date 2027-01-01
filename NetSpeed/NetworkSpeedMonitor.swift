@@ -35,6 +35,14 @@ struct SpeedSample: Identifiable {
     let upload: Double
 }
 
+/// 累计流量（字节）：Wi-Fi 与蜂窝分开统计。
+struct TrafficUsage: Equatable {
+    var wifiBytes: UInt64 = 0
+    var cellularBytes: UInt64 = 0
+
+    var totalBytes: UInt64 { wifiBytes &+ cellularBytes }
+}
+
 /// 实时网速监测器。
 ///
 /// 原理：`getifaddrs()` 能拿到每个网络接口自开机以来的累计收发字节数
@@ -62,6 +70,10 @@ final class NetworkSpeedMonitor {
     private(set) var isRunning = false
     /// 最近一段时间的速度历史，用于绘制趋势图
     private(set) var history: [SpeedSample] = []
+    /// 今日累计流量（Wi-Fi / 蜂窝分开）
+    private(set) var todayTraffic = TrafficUsage()
+    /// 本月累计流量（Wi-Fi / 蜂窝分开）
+    private(set) var monthTraffic = TrafficUsage()
 
     // MARK: - 配置
 
@@ -85,6 +97,26 @@ final class NetworkSpeedMonitor {
     private let pathQueue = DispatchQueue(label: "com.example.netspeed.path-monitor")
     private var didStartPathMonitor = false
 
+    // 流量统计的持久化状态
+    private var trafficDayKey = ""
+    private var trafficMonthKey = ""
+    private var samplesSinceTrafficPersist = 0
+    private let trafficPersistInterval = 10
+
+    private static let trafficPrefix = "netspeed.traffic."
+    private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+    private static let monthFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM"
+        return formatter
+    }()
+
     // MARK: - 控制
 
     /// 开始采样；重复调用无副作用。
@@ -106,7 +138,7 @@ final class NetworkSpeedMonitor {
         }
     }
 
-    /// 停止采样并清零当前速度；历史曲线保留。
+    /// 停止采样并清零当前速度；历史曲线保留，流量统计落盘。
     func stop() {
         samplingTask?.cancel()
         samplingTask = nil
@@ -115,6 +147,7 @@ final class NetworkSpeedMonitor {
         uploadSpeed = 0
         previousCounters = nil
         previousTimestamp = nil
+        persistTraffic()
     }
 
     // MARK: - 采样
@@ -134,6 +167,8 @@ final class NetworkSpeedMonitor {
 
         var receivedDelta: UInt64 = 0
         var sentDelta: UInt64 = 0
+        var wifiDelta: UInt64 = 0
+        var cellularDelta: UInt64 = 0
 
         // 按接口名分别求增量：
         // - 新出现的接口（例如 Wi-Fi 切到蜂窝）本次记为 0，避免把历史累计值当成瞬时流量；
@@ -141,12 +176,24 @@ final class NetworkSpeedMonitor {
         // - 计数器为 UInt32，在 4 GiB 处回绕，用 &- 得到正确的增量。
         for (name, current) in counters.received {
             if let previous = previousCounters.received[name] {
-                receivedDelta += UInt64(current &- previous)
+                let delta = UInt64(current &- previous)
+                receivedDelta += delta
+                if name.hasPrefix("pdp_ip") {
+                    cellularDelta += delta
+                } else {
+                    wifiDelta += delta
+                }
             }
         }
         for (name, current) in counters.sent {
             if let previous = previousCounters.sent[name] {
-                sentDelta += UInt64(current &- previous)
+                let delta = UInt64(current &- previous)
+                sentDelta += delta
+                if name.hasPrefix("pdp_ip") {
+                    cellularDelta += delta
+                } else {
+                    wifiDelta += delta
+                }
             }
         }
 
@@ -155,6 +202,8 @@ final class NetworkSpeedMonitor {
 
         downloadSpeed = download
         uploadSpeed = upload
+
+        recordTraffic(wifi: wifiDelta, cellular: cellularDelta)
 
         history.append(SpeedSample(date: Date(), download: download, upload: upload))
         if history.count > historyLimit {
@@ -196,6 +245,90 @@ final class NetworkSpeedMonitor {
         }
 
         return counters
+    }
+
+    // MARK: - 流量统计（今日 / 本月，Wi-Fi 与蜂窝分开）
+
+    private func recordTraffic(wifi: UInt64, cellular: UInt64) {
+        guard wifi > 0 || cellular > 0 else { return }
+
+        let now = Date()
+        let dayKey = Self.dayFormatter.string(from: now)
+        let monthKey = Self.monthFormatter.string(from: now)
+
+        if trafficDayKey != dayKey {
+            trafficDayKey = dayKey
+            todayTraffic = Self.loadTraffic(key: "day." + dayKey)
+        }
+        if trafficMonthKey != monthKey {
+            trafficMonthKey = monthKey
+            monthTraffic = Self.loadTraffic(key: "month." + monthKey)
+            Self.pruneTrafficKeys()
+        }
+
+        todayTraffic.wifiBytes &+= wifi
+        todayTraffic.cellularBytes &+= cellular
+        monthTraffic.wifiBytes &+= wifi
+        monthTraffic.cellularBytes &+= cellular
+
+        samplesSinceTrafficPersist += 1
+        if samplesSinceTrafficPersist >= trafficPersistInterval {
+            samplesSinceTrafficPersist = 0
+            persistTraffic()
+        }
+    }
+
+    /// 把今日 / 本月累计写入 UserDefaults。
+    func persistTraffic() {
+        guard !trafficDayKey.isEmpty, !trafficMonthKey.isEmpty else { return }
+        Self.saveTraffic(todayTraffic, key: "day." + trafficDayKey)
+        Self.saveTraffic(monthTraffic, key: "month." + trafficMonthKey)
+    }
+
+    /// 清零今日与本月流量统计（不可恢复）。
+    func resetTraffic() {
+        let now = Date()
+        // 还没开始采样时也要把当前日期 / 月份的键补上，否则磁盘上的旧值会在下次采样时被读回来
+        if trafficDayKey.isEmpty {
+            trafficDayKey = Self.dayFormatter.string(from: now)
+        }
+        if trafficMonthKey.isEmpty {
+            trafficMonthKey = Self.monthFormatter.string(from: now)
+        }
+        todayTraffic = TrafficUsage()
+        monthTraffic = TrafficUsage()
+        persistTraffic()
+    }
+
+    private static func loadTraffic(key: String) -> TrafficUsage {
+        guard let dict = UserDefaults.standard.dictionary(forKey: trafficPrefix + key) else {
+            return TrafficUsage()
+        }
+        let wifi = (dict["wifi"] as? NSNumber)?.uint64Value ?? 0
+        let cellular = (dict["cellular"] as? NSNumber)?.uint64Value ?? 0
+        return TrafficUsage(wifiBytes: wifi, cellularBytes: cellular)
+    }
+
+    private static func saveTraffic(_ usage: TrafficUsage, key: String) {
+        let dict: [String: Any] = [
+            "wifi": NSNumber(value: usage.wifiBytes),
+            "cellular": NSNumber(value: usage.cellularBytes)
+        ]
+        UserDefaults.standard.set(dict, forKey: trafficPrefix + key)
+    }
+
+    /// 只保留最近约两个月的日统计与最近一年的月统计，避免 UserDefaults 无限增长。
+    private static func pruneTrafficKeys() {
+        let defaults = UserDefaults.standard
+        let keys = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(trafficPrefix) }
+        let dayKeys = keys.filter { $0.hasPrefix(trafficPrefix + "day.") }.sorted()
+        let monthKeys = keys.filter { $0.hasPrefix(trafficPrefix + "month.") }.sorted()
+        for key in dayKeys.dropLast(62) {
+            defaults.removeObject(forKey: key)
+        }
+        for key in monthKeys.dropLast(14) {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     // MARK: - 连接类型

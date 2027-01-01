@@ -178,6 +178,15 @@ struct FloatingWindowView: View {
                 .pickerStyle(.segmented)
             }
 
+            pickerRow(title: "速度单位（全局生效）") {
+                Picker("速度单位", selection: $settings.speedUnit) {
+                    ForEach(SpeedUnit.allCases) { unit in
+                        Text(unit.title).tag(unit)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
             pickerRow(title: "刷新间隔") {
                 Picker("刷新间隔", selection: $settings.refreshInterval) {
                     Text("0.5 秒").tag(0.5)

@@ -77,6 +77,8 @@ final class AppSettings {
     var alignment: HUDAlignment { didSet { persist() } }
     /// 配色
     var palette: HUDPalette { didSet { persist() } }
+    /// 速度显示单位（全局：仪表盘、悬浮窗、HUD 共用）
+    var speedUnit: SpeedUnit { didSet { persist() } }
 
     // MARK: - 显示内容
 
@@ -118,6 +120,7 @@ final class AppSettings {
         layout = defaults.string(forKey: Self.prefix + "layout").flatMap(HUDLayout.init(rawValue:)) ?? Default.layout
         alignment = defaults.string(forKey: Self.prefix + "alignment").flatMap(HUDAlignment.init(rawValue:)) ?? Default.alignment
         palette = defaults.string(forKey: Self.prefix + "palette").flatMap(HUDPalette.init(rawValue:)) ?? Default.palette
+        speedUnit = defaults.string(forKey: Self.prefix + "speedUnit").flatMap(SpeedUnit.init(rawValue:)) ?? .bytesPerSecond
         showsDownload = defaults.object(forKey: Self.prefix + "showsDownload") as? Bool ?? true
         showsUpload = defaults.object(forKey: Self.prefix + "showsUpload") as? Bool ?? true
         showsConnection = defaults.object(forKey: Self.prefix + "showsConnection") as? Bool ?? true
@@ -149,6 +152,7 @@ final class AppSettings {
         defaults.set(layout.rawValue, forKey: Self.prefix + "layout")
         defaults.set(alignment.rawValue, forKey: Self.prefix + "alignment")
         defaults.set(palette.rawValue, forKey: Self.prefix + "palette")
+        defaults.set(speedUnit.rawValue, forKey: Self.prefix + "speedUnit")
         defaults.set(showsDownload, forKey: Self.prefix + "showsDownload")
         defaults.set(showsUpload, forKey: Self.prefix + "showsUpload")
         defaults.set(showsConnection, forKey: Self.prefix + "showsConnection")
