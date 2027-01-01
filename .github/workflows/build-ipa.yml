@@ -10,19 +10,19 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install XcodeGen
         run: brew install xcodegen
 
       - name: Generate Xcode project
-        run: xcodegen generate --spec NetSpeed/project.yml
+        run: xcodegen generate --spec project.yml
 
       - name: Build (unsigned)
         run: |
           set -o pipefail
           xcodebuild \
-            -project NetSpeed/NetSpeed.xcodeproj \
+            -project NetSpeed.xcodeproj \
             -scheme NetSpeed \
             -configuration Release \
             -sdk iphoneos \
@@ -39,9 +39,10 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/NetSpeed.app Payload/
           ditto -c -k --sequesterRsrc --keepParent Payload NetSpeed.ipa
+          ls -la NetSpeed.ipa
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: NetSpeed-ipa
           path: NetSpeed.ipa
